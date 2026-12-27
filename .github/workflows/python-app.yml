@@ -29,5 +29,5 @@ jobs:
 
     - name: Run tests with pytest
       run: |
-        # Если есть тесты — запускаем pytest, иначе проверяем простой импорт
-        pytest || python -c "print('No tests found, syntax check OK!')"
+        # Run the regression test suite
+        python -m pytest -q

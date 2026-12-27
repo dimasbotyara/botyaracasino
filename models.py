@@ -296,22 +296,34 @@ def get_admin_level(username, ip):
     """
     Возвращает уровень доступа:
     'owner'        - OWNER_USERNAME + localhost
-    'super_admin'  - OWNER_USERNAME ИЛИ localhost
-    'admin'        - назначен через OWNER
+    'super_admin'  - OWNER_USERNAME (с любого IP)
+    'admin'        - назначен через OWNER (флаг is_admin в БД)
     'user'         - обычный пользователь
+
+    ВАЖНО: права больше НЕ выдаются автоматически по IP-адресу.
+    Раньше любой пользователь, подключившийся с localhost
+    (127.0.0.1 / ::1), получал уровень 'super_admin'. В реальном
+    деплое за реверс-прокси (nginx/gunicorn на одной машине) поле
+    request.remote_addr у ВСЕХ посетителей равно 127.0.0.1, то есть
+    админкой мог воспользоваться кто угодно. Теперь localhost повышает
+    права только для владельца; остальные пользователи проверяются
+    исключительно по флагу is_admin в базе.
     """
     is_owner_name = (username == OWNER_USERNAME)
     is_local = (ip in LOCALHOST_IPS)
 
     if is_owner_name and is_local:
         return 'owner'
-    elif is_owner_name or is_local:
+    if is_owner_name:
+        # Владелец всегда имеет повышенный доступ, даже с удалённого IP.
         return 'super_admin'
 
-    # Проверяем назначение админом
+    # Обычные пользователи: доступ даётся ТОЛЬКО явным флагом is_admin.
     conn = get_db()
-    user = conn.execute('SELECT is_admin FROM users WHERE username=?', (username,)).fetchone()
-    conn.close()
+    try:
+        user = conn.execute('SELECT is_admin FROM users WHERE username=?', (username,)).fetchone()
+    finally:
+        conn.close()
     if user and user['is_admin']:
         return 'admin'
 
