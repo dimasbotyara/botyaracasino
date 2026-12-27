@@ -4,8 +4,34 @@ from flask import (
     url_for, session, jsonify, flash, send_file
 )
 import json
+import math
 
 admin_bp = Blueprint('admin', __name__, url_prefix='/admin')
+
+def get_json_data():
+    """Return a dict for JSON bodies; invalid/non-dict bodies become {}."""
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
+def parse_float(value, default=0.0):
+    if isinstance(value, bool):
+        return default
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return number if math.isfinite(number) else default
+
+
+def parse_int(value, default=0):
+    if isinstance(value, bool):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return int(parse_float(value, float(default)))
+
 
 DEVELOPER = "dimasbotyara"
 
@@ -81,9 +107,9 @@ def admin_user_detail(user_id, admin_level):
 @admin_required('admin')
 def api_set_balance(admin_level):
     from models import get_user_by_id, set_user_balance, log_admin_action
-    data = request.get_json()
-    user_id = int(data.get('user_id', 0))
-    new_balance = float(data.get('balance', 0))
+    data = get_json_data()
+    user_id = parse_int(data.get('user_id', 0))
+    new_balance = parse_float(data.get('balance', 0))
     target = get_user_by_id(user_id)
     if not target:
         return jsonify({'success': False, 'message': 'Не найден'})
@@ -99,9 +125,9 @@ def api_set_balance(admin_level):
 @admin_required('admin')
 def api_add_balance(admin_level):
     from models import get_user_by_id, set_user_balance, log_admin_action
-    data = request.get_json()
-    user_id = int(data.get('user_id', 0))
-    amount = float(data.get('amount', 0))
+    data = get_json_data()
+    user_id = parse_int(data.get('user_id', 0))
+    amount = parse_float(data.get('amount', 0))
     target = get_user_by_id(user_id)
     if not target:
         return jsonify({'success': False, 'message': 'Не найден'})
@@ -119,8 +145,8 @@ def api_add_balance(admin_level):
 @admin_required('super_admin')
 def api_ban(admin_level):
     from models import get_user_by_id, ban_user, log_admin_action, OWNER_USERNAME
-    data = request.get_json()
-    user_id = int(data.get('user_id', 0))
+    data = get_json_data()
+    user_id = parse_int(data.get('user_id', 0))
     reason = data.get('reason', 'Нарушение правил')
     target = get_user_by_id(user_id)
     if not target:
@@ -137,8 +163,8 @@ def api_ban(admin_level):
 @admin_required('super_admin')
 def api_unban(admin_level):
     from models import get_user_by_id, unban_user, log_admin_action
-    data = request.get_json()
-    user_id = int(data.get('user_id', 0))
+    data = get_json_data()
+    user_id = parse_int(data.get('user_id', 0))
     target = get_user_by_id(user_id)
     if not target:
         return jsonify({'success': False, 'message': 'Не найден'})
@@ -152,8 +178,8 @@ def api_unban(admin_level):
 @admin_required('admin')
 def api_kick(admin_level):
     from models import get_user_by_id, set_user_online, log_admin_action
-    data = request.get_json()
-    user_id = int(data.get('user_id', 0))
+    data = get_json_data()
+    user_id = parse_int(data.get('user_id', 0))
     target = get_user_by_id(user_id)
     if not target:
         return jsonify({'success': False, 'message': 'Не найден'})
@@ -167,8 +193,8 @@ def api_kick(admin_level):
 @admin_required('owner')
 def api_delete_user(admin_level):
     from models import get_user_by_id, delete_user, log_admin_action, OWNER_USERNAME
-    data = request.get_json()
-    user_id = int(data.get('user_id', 0))
+    data = get_json_data()
+    user_id = parse_int(data.get('user_id', 0))
     target = get_user_by_id(user_id)
     if not target:
         return jsonify({'success': False, 'message': 'Не найден'})
@@ -185,8 +211,8 @@ def api_delete_user(admin_level):
 @admin_required('super_admin')
 def api_reset_stats(admin_level):
     from models import get_user_by_id, reset_user_stats, log_admin_action
-    data = request.get_json()
-    user_id = int(data.get('user_id', 0))
+    data = get_json_data()
+    user_id = parse_int(data.get('user_id', 0))
     target = get_user_by_id(user_id)
     if not target:
         return jsonify({'success': False, 'message': 'Не найден'})
@@ -200,7 +226,7 @@ def api_reset_stats(admin_level):
 @admin_required('owner')
 def api_set_admin(admin_level):
     from models import get_user_by_username, set_admin_status, log_admin_action
-    data = request.get_json()
+    data = get_json_data()
     username = data.get('username', '')
     is_admin = data.get('is_admin', False)
     target = get_user_by_username(username)
@@ -217,7 +243,7 @@ def api_set_admin(admin_level):
 @admin_required('super_admin')
 def api_update_settings(admin_level):
     from models import set_setting, log_admin_action
-    data = request.get_json()
+    data = get_json_data()
     for key, value in data.items():
         set_setting(key, value)
     log_admin_action(session.get('username', ''), 'update_settings', '',
@@ -229,8 +255,9 @@ def api_update_settings(admin_level):
 @admin_required('admin')
 def api_broadcast(admin_level):
     from models import create_broadcast, log_admin_action
-    data = request.get_json()
-    message = data.get('message', '').strip()
+    data = get_json_data()
+    raw_message = data.get('message', '')
+    message = raw_message.strip() if isinstance(raw_message, str) else ''
     if not message:
         return jsonify({'success': False, 'message': 'Пустое сообщение'})
     create_broadcast(message, session.get('username', ''))
@@ -296,10 +323,10 @@ def api_users(admin_level):
 @admin_required('admin')
 def api_effect_add(admin_level):
     from models import get_user_by_id, add_effect, log_admin_action, EFFECT_TYPES
-    data = request.get_json()
-    user_id = int(data.get('user_id', 0))
+    data = get_json_data()
+    user_id = parse_int(data.get('user_id', 0))
     effect = data.get('effect', '')
-    charges = max(1, min(100, int(data.get('charges', 1))))
+    charges = max(1, min(100, parse_int(data.get('charges', 1), 1)))
 
     target = get_user_by_id(user_id)
     if not target:
@@ -319,8 +346,8 @@ def api_effect_add(admin_level):
 @admin_required('admin')
 def api_effect_clear(admin_level):
     from models import get_user_by_id, clear_effects, log_admin_action
-    data = request.get_json()
-    user_id = int(data.get('user_id', 0))
+    data = get_json_data()
+    user_id = parse_int(data.get('user_id', 0))
     effect = data.get('effect')
 
     target = get_user_by_id(user_id)

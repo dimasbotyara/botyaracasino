@@ -284,32 +284,50 @@ async function cashout() {
     gameActive = false;
     cancelAnimationFrame(animationFrame);
 
-    const payout = Math.floor(currentBet * currentMultiplier);
+    try {
+        // The server derives the multiplier from its own start time;
+        // client-supplied bet/multiplier/crash_point are ignored.
+        const r = await fetch('/api/game/crash/cashout', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({})
+        });
+        const data = await r.json();
 
-    // Send to server
-    const r = await fetch('/api/game/crash/cashout', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({
-            bet: currentBet,
-            multiplier: currentMultiplier,
-            crash_point: crashPoint
-        })
-    });
-    const data = await r.json();
+        if (data.balance !== undefined) {
+            bal = data.balance;
+            updateBalance(bal);
+        }
 
-    if (data.success) {
-        bal = data.balance;
-        updateBalance(bal);
+        if (data.success) {
+            const serverMultiplier = Number(data.multiplier ?? currentMultiplier);
+            currentMultiplier = serverMultiplier;
+            if (data.crash_point !== undefined) crashPoint = Number(data.crash_point);
 
-        document.getElementById('result-area').innerHTML =
-            `<div class="win-animation"><p class="text-2xl font-black text-emerald-400">
-            💰 Забрано! +${data.profit}₽ (x${currentMultiplier.toFixed(2)})</p></div>`;
+            document.getElementById('result-area').innerHTML =
+                `<div class="win-animation"><p class="text-2xl font-black text-emerald-400">
+                💰 Забрано! +${data.profit}₽ (x${serverMultiplier.toFixed(2)})</p></div>`;
 
-        document.getElementById('crash-status').textContent =
-            '✅ Вы забрали на x' + currentMultiplier.toFixed(2);
+            document.getElementById('crash-status').textContent =
+                '✅ Вы забрали на x' + serverMultiplier.toFixed(2);
 
-        addHistory(currentMultiplier, true);
+            addHistory(serverMultiplier, true);
+        } else if (data.crashed) {
+            const serverCrashPoint = Number(data.crash_point ?? crashPoint);
+            crashPoint = serverCrashPoint;
+            currentMultiplier = serverCrashPoint;
+
+            document.getElementById('crash-status').innerHTML =
+                '<span class="text-red-400 text-xl font-bold">💥 КРАШ!</span>';
+            document.getElementById('result-area').innerHTML =
+                `<p class="text-xl font-bold text-red-400">💥 Разбился на x${serverCrashPoint.toFixed(2)}! -${currentBet}₽</p>`;
+
+            addHistory(serverCrashPoint, false);
+        } else {
+            showToast(data.message || 'Ошибка кэшаута', 'error');
+        }
+    } catch (e) {
+        showToast('Не удалось связаться с сервером', 'error');
     }
 
     document.getElementById('fly-phase').classList.add('hidden');
@@ -318,7 +336,7 @@ async function cashout() {
     drawGraph();
 }
 
-function crash() {
+async function crash() {
     gameActive = false;
     cashedOut = false;
     cancelAnimationFrame(animationFrame);
@@ -340,13 +358,27 @@ function crash() {
 
     addHistory(crashPoint, false);
 
-    // Update balance (already deducted on server)
-    bal -= currentBet;
+    // Settle the loss on the server. Previously this only changed the
+    // local balance, so crashed bets were never deducted in the database.
+    try {
+        const r = await fetch('/api/game/crash/cashout', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({})
+        });
+        const data = await r.json();
+        if (data && data.balance !== undefined) {
+            bal = data.balance;
+        } else {
+            bal -= currentBet;
+        }
+    } catch (e) {
+        bal -= currentBet;
+    }
     updateBalance(bal);
 
     drawGraph();
 }
-
 function newRound() {
     betPlaced = false;
     cashedOut = false;

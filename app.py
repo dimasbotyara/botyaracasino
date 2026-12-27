@@ -2,6 +2,7 @@ import os
 import sys
 import random
 import socket
+import math
 import threading
 import time
 from datetime import datetime
@@ -398,8 +399,8 @@ def api_balance():
 @app.route('/api/deposit', methods=['POST'])
 @login_required
 def api_deposit():
-    data = request.get_json()
-    amount = float(data.get('amount', 0))
+    data = get_json_data()
+    amount = parse_float(data.get('amount', 0))
     ok, msg = deposit(session['user_id'], amount)
     user = get_user_by_id(session['user_id'])
     if ok: console.log_deposit(get_username(), amount, user['balance'])
@@ -413,8 +414,36 @@ def api_leaderboard():
 
 # ─── Game Helpers ───
 
+def get_json_data():
+    """Return a dict for JSON request bodies; invalid/non-dict bodies become {}."""
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
+def parse_float(value, default=0.0):
+    """Safely parse a finite float, falling back to default on bad input."""
+    if isinstance(value, bool):
+        return default
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return number if math.isfinite(number) else default
+
+
+def parse_int(value, default=0):
+    """Safely parse an int (including numeric strings), falling back to default."""
+    if isinstance(value, bool):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return int(parse_float(value, float(default)))
+
 def validate_bet(user, data):
-    bet = float(data.get('bet', 0))
+    if not isinstance(data, dict):
+        data = {}
+    bet = parse_float(data.get('bet', 0))
     if bet <= 0:
         return None, jsonify({'success': False, 'message': 'Ставка > 0'})
     if bet > user['balance']:
@@ -427,39 +456,6 @@ def validate_bet(user, data):
         return None, jsonify({'success': False, 'message': f'Мин. ставка: {min_bet:,.0f}₽'})
     return bet, None
 
-def apply_effects(user_id, is_win, payout, bet):
-    """
-    Применяет эффекты к результату игры.
-    Возвращает (is_win, payout) — возможно изменённые.
-
-    Логика:
-    1. Проверяем freeze — если активен, играть нельзя (обрабатывается отдельно)
-    2. Если есть luck — форсим выигрыш
-    3. Если есть unluck — форсим проигрыш
-    4. Если есть mega_luck и is_win — x3 к payout
-    """
-    effects = get_effects(user_id)
-    effect_types = [e['effect_type'] for e in effects]
-
-    # Приоритет: unluck > luck (пусть невезение перебивает)
-    # Иначе юзер просто накопит luck и всё будет зря
-    if 'unluck' in effect_types:
-        consume_effect(user_id, 'unluck')
-        return False, 0  # принудительный проигрыш
-
-    if 'luck' in effect_types:
-        consume_effect(user_id, 'luck')
-        # Форсим выигрыш: минимальный х2
-        forced_payout = max(payout, bet * 2)
-        is_win = True
-        payout = forced_payout
-
-    # Мега-везение — умножает выигрыш
-    if is_win and 'mega_luck' in effect_types:
-        consume_effect(user_id, 'mega_luck')
-        payout *= 3
-
-    return is_win, payout
 
 def check_game_disabled(game_name):
     disabled = get_setting('disabled_games') or []
@@ -487,7 +483,7 @@ def game_slots():
 def api_game_slots():
     err = check_game_disabled('Слоты')
     if err: return err
-    user = current_user(); bet, err = validate_bet(user, request.get_json())
+    user = current_user(); bet, err = validate_bet(user, get_json_data())
     if err: return err
     symbols = ['🍒','🍋','🍊','🍇','💎','7️⃣','🍀']
     # ЩЕДРЕЕ: больше веса у дорогих символов
@@ -518,9 +514,9 @@ def game_dice():
 def api_game_dice():
     err = check_game_disabled('Кости')
     if err: return err
-    user = current_user(); data = request.get_json(); bet, err = validate_bet(user, data)
+    user = current_user(); data = get_json_data(); bet, err = validate_bet(user, data)
     if err: return err
-    guess = data.get('guess','high'); target = int(data.get('target',7))
+    guess = data.get('guess','high'); target = parse_int(data.get('target',7), 7)
     d1, d2 = random.randint(1,6), random.randint(1,6); total = d1+d2
     is_win, mult = False, 0
     # ЩЕДРЕЕ: high = 7+, low = 7-, seven = ровно 7 -> оба выигрывают на 7
@@ -546,9 +542,9 @@ def game_roulette():
 def api_game_roulette():
     err = check_game_disabled('Рулетка')
     if err: return err
-    user = current_user(); data = request.get_json(); bet, err = validate_bet(user, data)
+    user = current_user(); data = get_json_data(); bet, err = validate_bet(user, data)
     if err: return err
-    bet_type = data.get('bet_type','red'); bet_number = int(data.get('number',0))
+    bet_type = data.get('bet_type','red'); bet_number = parse_int(data.get('number',0))
     result_num = random.randint(0,36)
     reds = {1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36}
     color = 'green' if result_num==0 else ('red' if result_num in reds else 'black')
@@ -576,7 +572,7 @@ def game_coinflip():
 def api_game_coinflip():
     err = check_game_disabled('Монетка')
     if err: return err
-    user = current_user(); data = request.get_json(); bet, err = validate_bet(user, data)
+    user = current_user(); data = get_json_data(); bet, err = validate_bet(user, data)
     if err: return err
     choice = data.get('choice','heads'); result = random.choice(['heads','tails'])
     is_win = choice==result
@@ -617,7 +613,7 @@ def bj_new_deck():
 def api_bj_deal():
     err = check_game_disabled('Блэкджек')
     if err: return err
-    user = current_user(); data = request.get_json(); bet, e = validate_bet(user, data)
+    user = current_user(); data = get_json_data(); bet, e = validate_bet(user, data)
     if e: return e
     deck = bj_new_deck(); player = [deck.pop(), deck.pop()]; dealer = [deck.pop(), deck.pop()]
     session['bj_deck']=deck; session['bj_player']=player; session['bj_dealer']=dealer; session['bj_bet']=bet; session['bj_done']=False
@@ -636,6 +632,8 @@ def api_bj_deal():
 @login_required
 def api_bj_hit():
     if session.get('bj_done'): return jsonify({'success':False,'message':'Игра завершена'})
+    if not all(k in session for k in ('bj_deck', 'bj_player', 'bj_dealer', 'bj_bet')):
+        return jsonify({'success':False,'message':'Нет активной раздачи. Начните новую игру.'})
     deck=session['bj_deck']; player=session['bj_player']; bet=session['bj_bet']
     player.append(deck.pop()); pv=bj_hand_value(player)
     session['bj_player']=player; session['bj_deck']=deck
@@ -651,6 +649,8 @@ def api_bj_hit():
 @login_required
 def api_bj_stand():
     if session.get('bj_done'): return jsonify({'success':False,'message':'Завершена'})
+    if not all(k in session for k in ('bj_deck', 'bj_player', 'bj_dealer', 'bj_bet')):
+        return jsonify({'success':False,'message':'Нет активной раздачи. Начните новую игру.'})
     session['bj_done']=True
     deck,player,dealer,bet = session['bj_deck'],session['bj_player'],session['bj_dealer'],session['bj_bet']
     pv = bj_hand_value(player)
@@ -693,9 +693,9 @@ def mines_multiplier(safe_total, opened):
 def api_mines_start():
     err = check_game_disabled('Мины')
     if err: return err
-    user = current_user(); data = request.get_json(); bet, e = validate_bet(user, data)
+    user = current_user(); data = get_json_data(); bet, e = validate_bet(user, data)
     if e: return e
-    mc = max(1, min(24, int(data.get('mines', 3))))
+    mc = max(1, min(24, parse_int(data.get('mines', 3), 3)))
     session['mines_field'] = list(random.sample(range(25), mc))
     session['mines_bet'] = bet
     session['mines_count'] = mc
@@ -708,7 +708,7 @@ def api_mines_start():
 def api_mines_open():
     if not session.get('mines_active'):
         return jsonify({'success': False, 'message': 'Начните новую игру'})
-    cell = int(request.get_json().get('cell', -1))
+    cell = parse_int(get_json_data().get('cell', -1), -1)
     mines = set(session['mines_field'])
     opened = session['mines_opened']
     bet = session['mines_bet']
@@ -781,7 +781,7 @@ HILO_RANKS = ['2','3','4','5','6','7','8','9','10','J','Q','K','A']
 def api_hilo_start():
     err = check_game_disabled('Хай-Лоу')
     if err: return err
-    user = current_user(); data = request.get_json(); bet, e = validate_bet(user, data)
+    user = current_user(); data = get_json_data(); bet, e = validate_bet(user, data)
     if e: return e
     card = {'rank':random.choice(HILO_RANKS),'suit':random.choice(['♠','♥','♦','♣'])}
     session['hilo_card']=card; session['hilo_bet']=bet; session['hilo_streak']=0; session['hilo_mult']=1.0; session['hilo_active']=True
@@ -791,7 +791,10 @@ def api_hilo_start():
 @login_required
 def api_hilo_guess():
     if not session.get('hilo_active'): return jsonify({'success':False,'message':'Начните новую'})
-    guess=request.get_json().get('guess','high'); cur=session['hilo_card']; bet=session['hilo_bet']
+    guess=get_json_data().get('guess','high'); cur=session.get('hilo_card'); bet=session.get('hilo_bet')
+    if not isinstance(cur, dict) or bet is None:
+        session.pop('hilo_active', None)
+        return jsonify({'success':False,'message':'Начните новую игру'})
     nc={'rank':random.choice(HILO_RANKS),'suit':random.choice(['♠','♥','♦','♣'])}
     cv,nv=HILO_RANKS.index(cur['rank']),HILO_RANKS.index(nc['rank'])
     # ЩЕДРЕЕ: high/low принимают равные тоже как выигрыш
@@ -828,9 +831,9 @@ def game_races():
 def api_game_races():
     err = check_game_disabled('Скачки')
     if err: return err
-    user = current_user(); data = request.get_json(); bet, e = validate_bet(user, data)
+    user = current_user(); data = get_json_data(); bet, e = validate_bet(user, data)
     if e: return e
-    chosen=max(1,min(6,int(data.get('horse',1))))
+    chosen=max(1,min(6,parse_int(data.get('horse',1), 1)))
     horses=['Молния','Буран','Стрела','Гром','Ветер','Комета']
     odds=[2.2, 2.8, 3.5, 4.5, 6.0, 9.0]  # ЩЕДРЕЕ: чуть выше коэффициенты
     # Веса: обратно пропорциональны odds (фаворит чаще побеждает)
@@ -863,7 +866,7 @@ def game_wheel():
 def api_game_wheel():
     err = check_game_disabled('Колесо')
     if err: return err
-    user = current_user(); data = request.get_json(); bet, e = validate_bet(user, data)
+    user = current_user(); data = get_json_data(); bet, e = validate_bet(user, data)
     if e: return e
     # ЩЕДРЕЕ: убрал x0, повысил веса выигрышных
     segments = [
@@ -935,7 +938,7 @@ def api_tower_start():
     err = check_game_disabled('Башня')
     if err: return err
     user = current_user()
-    data = request.get_json()
+    data = get_json_data()
     bet, e = validate_bet(user, data)
     if e: return e
 
@@ -969,8 +972,8 @@ def api_tower_choose():
     if not session.get('tower_active'):
         return jsonify({'success': False, 'message': 'Начните новую игру'})
 
-    data = request.get_json()
-    door = int(data.get('door', 0))
+    data = get_json_data()
+    door = parse_int(data.get('door', 0))
     level = session['tower_level']
     floors = session['tower_floors']
     bet = session['tower_bet']
@@ -1065,11 +1068,11 @@ def api_game_limbo():
     err = check_game_disabled('Лимбо')
     if err: return err
     user = current_user()
-    data = request.get_json()
+    data = get_json_data()
     bet, e = validate_bet(user, data)
     if e: return e
 
-    target = float(data.get('target', 2.0))
+    target = parse_float(data.get('target', 2.0), 2.0)
     if target < 1.01: target = 1.01
     if target > 1000: target = 1000
 
@@ -1110,11 +1113,11 @@ def api_game_penalty():
     err = check_game_disabled('Пенальти')
     if err: return err
     user = current_user()
-    data = request.get_json()
+    data = get_json_data()
     bet, e = validate_bet(user, data)
     if e: return e
 
-    kick_pos = int(data.get('kick', 4))
+    kick_pos = parse_int(data.get('kick', 4), 4)
     if kick_pos < 0 or kick_pos > 8: kick_pos = 4
 
     keeper_main = random.randint(0, 8)
@@ -1170,16 +1173,21 @@ def api_game_keno():
     err = check_game_disabled('Кено')
     if err: return err
     user = current_user()
-    data = request.get_json()
+    data = get_json_data()
     bet, e = validate_bet(user, data)
     if e: return e
 
-    chosen = data.get('numbers', [])
-    if not chosen or len(chosen) < 1 or len(chosen) > 10:
+    raw_chosen = data.get('numbers', [])
+    if not isinstance(raw_chosen, list):
         return jsonify({'success': False, 'message': 'Выберите от 1 до 10 чисел'})
 
-    chosen = [int(n) for n in chosen if 1 <= int(n) <= 40]
-    chosen = list(set(chosen))[:10]
+    chosen = []
+    for n in raw_chosen:
+        value = parse_int(n, -1)
+        if 1 <= value <= 40 and value not in chosen:
+            chosen.append(value)
+    if not chosen or len(chosen) > 10:
+        return jsonify({'success': False, 'message': 'Выберите от 1 до 10 чисел'})
 
     drawn = sorted(random.sample(range(1, 41), 10))
     hits = sorted(set(chosen) & set(drawn))
@@ -1225,8 +1233,9 @@ def api_game_keno():
 @app.route('/api/chat/send', methods=['POST'])
 @login_required
 def api_chat_send():
-    data = request.get_json()
-    message = data.get('message', '').strip()
+    data = get_json_data()
+    raw_message = data.get('message', '')
+    message = raw_message.strip() if isinstance(raw_message, str) else ''
     if not message: return jsonify({'success': False})
     if len(message) > 500: message = message[:500]
     user = current_user()
@@ -1239,7 +1248,7 @@ def api_chat_send():
 @app.route('/api/chat/messages')
 @login_required
 def api_chat_messages():
-    after_id = int(request.args.get('after', 0))
+    after_id = parse_int(request.args.get('after', 0))
     messages = get_chat_messages(50, after_id)
     return jsonify(messages)
 
@@ -1251,25 +1260,88 @@ def game_crash():
     console.log_game_enter(get_username(), 'crash')
     return render_template('game_crash.html', user=current_user(), dev=DEVELOPER)
 
+def _crash_duration_seconds(crash_point):
+    # Must stay in sync with the animation duration in game_crash.html.
+    return min(float(crash_point) * 1.5, 10.0)
+
+
+def _crash_state():
+    if not session.get('crash_active'):
+        return None
+    try:
+        bet = float(session['crash_bet'])
+        crash_point = float(session['crash_point'])
+        started_at = float(session.get('crash_started_at', 0) or 0)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        session['crash_active'] = False
+        return None
+
+    duration = _crash_duration_seconds(crash_point)
+    # Sessions created before crash_started_at existed are treated as expired.
+    elapsed = max(0.0, time.time() - started_at) if started_at else duration
+    crashed = crash_point <= 1.0 or elapsed >= duration
+    if crashed:
+        multiplier = crash_point
+    else:
+        progress = elapsed / duration if duration else 1.0
+        raw_multiplier = 1 + (crash_point - 1) * (progress ** 0.8)
+        multiplier = math.floor(min(raw_multiplier, crash_point) * 100) / 100
+        multiplier = max(1.0, multiplier)
+
+    return {
+        'bet': bet,
+        'crash_point': crash_point,
+        'multiplier': multiplier,
+        'crashed': crashed,
+    }
+
+
+def _record_crash_loss(state, details):
+    session['crash_active'] = False
+    new_bal, profit, is_win, payout = record_game(
+        session['user_id'], 'Краш', state['bet'], False, 0, details
+    )
+    log_game_result(get_username(), 'Краш', state['bet'], is_win, profit, payout, new_bal)
+    return {
+        'balance': new_bal,
+        'profit': profit,
+        'payout': payout,
+        'is_win': is_win,
+    }
+
+
+def _settle_expired_crash():
+    state = _crash_state()
+    if state and state['crashed']:
+        return _record_crash_loss(state, f"Краш {state['crash_point']}x")
+    return None
+
+
 @app.route('/api/game/crash/start', methods=['POST'])
 @login_required
 def api_game_crash_start():
+    # An abandoned round that has already crashed must be settled as a loss
+    # before a new round can reuse the same funds.
+    _settle_expired_crash()
+    if session.get('crash_active'):
+        return jsonify({'success': False, 'message': 'Предыдущий раунд ещё не завершён'})
+
     err = check_game_disabled('Краш')
     if err: return err
     user = current_user()
-    data = request.get_json()
+    data = get_json_data()
     bet, err = validate_bet(user, data)
     if err: return err
-    
+
     # Генерируем краш-поинт (щедрый: instant-crash всего 1.5%)
     r = random.random()
     crash_point = 1.0 if r < 0.015 else round(min(1/(1-r*0.99), 200.0), 2)
-    
-    # Сохраняем в сессии для проверки при кэшауте
+
     session['crash_bet'] = bet
     session['crash_point'] = crash_point
+    session['crash_started_at'] = time.time()
     session['crash_active'] = True
-    
+
     return jsonify({
         'success': True,
         'crash_point': crash_point
@@ -1278,46 +1350,44 @@ def api_game_crash_start():
 @app.route('/api/game/crash/cashout', methods=['POST'])
 @login_required
 def api_game_crash_cashout():
-    if not session.get('crash_active'):
+    state = _crash_state()
+    if not state:
         return jsonify({'success': False, 'message': 'Нет активной игры'})
-    
-    data = request.get_json()
-    bet = session['crash_bet']
-    multiplier = float(data.get('multiplier', 1.0))
-    crash_point = session['crash_point']
-    
-    # Проверка: не мошенничает ли клиент
-    if multiplier > crash_point:
-        # Игрок пытался забрать после краша — это loss
-        session['crash_active'] = False
-        new_bal, profit, is_win, payout = record_game(
-            session['user_id'], 'Краш', bet, False, 0,
-            f'Краш {crash_point}x (пытался забрать {multiplier}x)'
-        )
-        log_game_result(get_username(), 'Краш', bet, False, profit, 0, new_bal)
+
+    # The client-supplied multiplier is intentionally ignored. Payout is
+    # derived from the server-side start time and the server crash point.
+    if state['crashed']:
+        result = _record_crash_loss(state, f"Краш {state['crash_point']}x")
         return jsonify({
             'success': False,
+            'crashed': True,
             'message': 'Слишком поздно! Уже разбилось.',
-            'balance': new_bal
+            'crash_point': state['crash_point'],
+            'multiplier': state['crash_point'],
+            'payout': result['payout'],
+            'profit': result['profit'],
+            'balance': result['balance'],
         })
-    
-    # Успешный кэшаут
-    payout = round(bet * multiplier, 2)
+
+    multiplier = state['multiplier']
+    payout = round(state['bet'] * multiplier, 2)
     session['crash_active'] = False
-    
+
     new_bal, profit, is_win, payout = record_game(
-        session['user_id'], 'Краш', bet, True, payout,
-        f'Кэшаут {multiplier}x (краш {crash_point}x)'
+        session['user_id'], 'Краш', state['bet'], True, payout,
+        f"Кэшаут {multiplier}x (краш {state['crash_point']}x)"
     )
-    log_game_result(get_username(), 'Краш', bet, True, profit, payout, new_bal)
-    
+    log_game_result(get_username(), 'Краш', state['bet'], is_win, profit, payout, new_bal)
+
     return jsonify({
         'success': True,
+        'crashed': False,
+        'multiplier': multiplier,
+        'crash_point': state['crash_point'],
         'payout': payout,
         'profit': profit,
         'balance': new_bal
     })
-
 
 if __name__ == '__main__':
     HOST, PORT = '0.0.0.0', 14651
