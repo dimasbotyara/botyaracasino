@@ -69,6 +69,7 @@ async function startMines(){
     if(bet>bal)return showToast('Недостаточно средств','error');
     const r=await fetch('/api/game/mines/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bet,mines})});
     const d=await r.json();
+    if(d.success===false){showToast(d.message||'Ошибка','error');return;}
     if(d.success){
         active=true;
         for(let i=0;i<25;i++){
@@ -88,7 +89,7 @@ async function openCell(i){
     if(!active)return;
     const r=await fetch('/api/game/mines/open',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cell:i})});
     const d=await r.json();
-    if(!d.success)return;
+    if(!d.success){active=false;showToast(d.message||'Ошибка','error');return;}
     const c=document.getElementById('cell-'+i);
     if(d.mine){
         active=false;
@@ -114,6 +115,7 @@ async function openCell(i){
 async function cashoutMines(){
     const r=await fetch('/api/game/mines/cashout',{method:'POST',headers:{'Content-Type':'application/json'}});
     const d=await r.json();
+    if(d.success===false){showToast(d.message||'Ошибка','error');return;}
     if(d.success){
         active=false;
         d.mines.forEach(m=>{

@@ -45,13 +45,13 @@
         <div id="play-phase" class="hidden">
             <div class="flex justify-center gap-2 sm:gap-3 mb-3 sm:mb-4 flex-wrap">
                 <button onclick="guessHilo('high')" class="bg-gradient-to-br from-emerald-600 to-emerald-700 hover:from-emerald-500 w-28 sm:w-36 py-3 sm:py-4 rounded-lg sm:rounded-xl font-black text-sm sm:text-lg transition hover:scale-105">
-                    ⬆️ Выше<br><span class="text-xs opacity-70">x2.0</span>
+                    ⬆️ Выше<br><span class="text-xs opacity-70" id="hilo-opt-high">x—</span>
                 </button>
                 <button onclick="guessHilo('same')" class="bg-gradient-to-br from-amber-600 to-amber-700 hover:from-amber-500 w-28 sm:w-36 py-3 sm:py-4 rounded-lg sm:rounded-xl font-black text-sm sm:text-lg transition hover:scale-105">
-                    ➡️ Равно<br><span class="text-xs opacity-70">x15</span>
+                    ➡️ Равно<br><span class="text-xs opacity-70" id="hilo-opt-same">x—</span>
                 </button>
                 <button onclick="guessHilo('low')" class="bg-gradient-to-br from-red-600 to-red-700 hover:from-red-500 w-28 sm:w-36 py-3 sm:py-4 rounded-lg sm:rounded-xl font-black text-sm sm:text-lg transition hover:scale-105">
-                    ⬇️ Ниже<br><span class="text-xs opacity-70">x2.0</span>
+                    ⬇️ Ниже<br><span class="text-xs opacity-70" id="hilo-opt-low">x—</span>
                 </button>
             </div>
             <button onclick="cashoutHilo()" class="btn-green text-white px-6 sm:px-8 py-2 sm:py-3 rounded-lg sm:rounded-xl font-bold text-sm sm:text-base w-full sm:w-auto">💰 Забрать</button>
@@ -75,6 +75,16 @@ function renderCard(id, card, big=false){
     </div>`;
 }
 
+// Множители зависят от текущей карты — их считает сервер (hilo_options)
+function renderOptions(opts){
+    ['high','same','low'].forEach(function(k){
+        const el=document.getElementById('hilo-opt-'+k);
+        if(!el) return;
+        const v=opts?opts[k]:null;
+        el.textContent=v?('x'+Number(v).toFixed(2)):'—';
+    });
+}
+
 async function startHilo(){
     bet=parseFloat(document.getElementById('bet-amount').value);
     if(!bet||bet<=0) return showToast('Введите ставку','error');
@@ -83,6 +93,7 @@ async function startHilo(){
     const d=await r.json();
     if(d.success){
         renderCard('current-card',d.card,true);
+        renderOptions(d.options);
         document.getElementById('hilo-streak').textContent='0';
         document.getElementById('hilo-mult').textContent='1.00x';
         document.getElementById('hilo-pay').textContent=bet+'₽';
@@ -95,13 +106,21 @@ async function startHilo(){
 async function guessHilo(guess){
     const r=await fetch('/api/game/hilo/guess',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({guess})});
     const d=await r.json();
+    if(!d || d.success===false){ showToast((d&&d.message)||'Ошибка','error'); return; }
     if(d.correct){
         renderCard('prev-card',{rank:document.querySelector('#current-card span').textContent,suit:document.querySelectorAll('#current-card span')[1]?.textContent||'♠'});
         renderCard('current-card',d.new_card,true);
+        renderOptions(d.options);
         document.getElementById('hilo-streak').textContent=d.streak;
         document.getElementById('hilo-mult').textContent=d.multiplier+'x';
         document.getElementById('hilo-pay').textContent=Math.floor(d.current_payout)+'₽';
         document.getElementById('result-area').innerHTML=`<div class="win-animation"><p class="text-base sm:text-xl font-black text-emerald-400">✅ Верно! x${d.multiplier}</p></div>`;
+    } else if(d.push){
+        renderCard('current-card',d.new_card,true);
+        bal=d.balance; updateBalance(bal);
+        document.getElementById('result-area').innerHTML=`<p class="text-base sm:text-xl font-bold text-amber-400">➡️ Ничья! Ставка возвращена</p>`;
+        document.getElementById('play-phase').classList.add('hidden');
+        document.getElementById('new-phase').classList.remove('hidden');
     } else {
         renderCard('current-card',d.new_card,true);
         bal=d.balance; updateBalance(bal);

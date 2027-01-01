@@ -147,7 +147,9 @@ def api_ban(admin_level):
     from models import get_user_by_id, ban_user, log_admin_action, OWNER_USERNAME
     data = get_json_data()
     user_id = parse_int(data.get('user_id', 0))
-    reason = data.get('reason', 'Нарушение правил')
+    raw_reason = data.get('reason', 'Нарушение правил')
+    # sqlite не умеет биндить dict/list — причина бана обязана быть строкой
+    reason = raw_reason.strip()[:200] if isinstance(raw_reason, str) else 'Нарушение правил'
     target = get_user_by_id(user_id)
     if not target:
         return jsonify({'success': False, 'message': 'Не найден'})
@@ -228,8 +230,10 @@ def api_set_admin(admin_level):
     from models import get_user_by_username, set_admin_status, log_admin_action
     data = get_json_data()
     username = data.get('username', '')
-    is_admin = data.get('is_admin', False)
-    target = get_user_by_username(username)
+    if not isinstance(username, str):
+        return jsonify({'success': False, 'message': 'Некорректный ник'})
+    is_admin = bool(data.get('is_admin', False))
+    target = get_user_by_username(username.strip())
     if not target:
         return jsonify({'success': False, 'message': 'Не найден'})
     set_admin_status(username, is_admin)
@@ -239,15 +243,46 @@ def api_set_admin(admin_level):
     return jsonify({'success': True, 'message': f'{username} {status}'})
 
 
+def clean_settings(data):
+    """Оставляет только известные настройки и приводит их к безопасным типам.
+
+    Без этого в server_settings можно было записать список/число/текст вместо
+    bool или числа — после этого все игры падали с 500 в validate_bet и
+    check_game_disabled, а админка теряла доступ к настройкам.
+    """
+    from models import SERVER_SETTINGS
+    cleaned = {}
+    for key, default in SERVER_SETTINGS.items():
+        if key not in data:
+            continue
+        value = data[key]
+        if isinstance(default, bool):
+            cleaned[key] = bool(value)
+        elif isinstance(default, (int, float)):
+            number = parse_float(value, float(default))
+            cleaned[key] = int(number) if isinstance(default, int) else number
+        elif isinstance(default, list):
+            if isinstance(value, (list, tuple)):
+                cleaned[key] = [str(v) for v in value][:100]
+            else:
+                cleaned[key] = list(default)
+        else:
+            cleaned[key] = value if isinstance(value, str) else str(value)
+    return cleaned
+
+
 @admin_bp.route('/api/update_settings', methods=['POST'])
 @admin_required('super_admin')
 def api_update_settings(admin_level):
     from models import set_setting, log_admin_action
     data = get_json_data()
-    for key, value in data.items():
+    cleaned = clean_settings(data)
+    if not cleaned:
+        return jsonify({'success': False, 'message': 'Нет известных настроек'})
+    for key, value in cleaned.items():
         set_setting(key, value)
     log_admin_action(session.get('username', ''), 'update_settings', '',
-        json.dumps(data, ensure_ascii=False), request.remote_addr)
+        json.dumps(cleaned, ensure_ascii=False), request.remote_addr)
     return jsonify({'success': True, 'message': 'Настройки сохранены'})
 
 

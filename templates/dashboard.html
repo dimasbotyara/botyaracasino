@@ -84,7 +84,7 @@
                     bar.className = 'bg-amber-500/10 border border-amber-500/30 rounded-2xl p-4 mb-6 text-center slide-up';
                     document.querySelector('.slide-up').prepend(bar);
                 }
-                bar.innerHTML = `<p class="text-amber-300 font-bold">📢 ${d.broadcast}</p>`;
+                bar.innerHTML = `<p class="text-amber-300 font-bold">📢 ${escapeHtml(d.broadcast)}</p>`;
             }
         } catch (e) { }
     }, 5000);

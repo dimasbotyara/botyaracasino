@@ -134,6 +134,7 @@ async function playKeno() {
         body: JSON.stringify({bet, numbers: Array.from(chosen)})
     });
     const d = await r.json();
+    if(d.success===false){showToast(d.message||'Ошибка','error');return;}
 
     if (d.success) {
         for (let i = 0; i < d.drawn.length; i++) {
