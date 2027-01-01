@@ -178,17 +178,17 @@
                             <div class="flex gap-1 justify-end">
                                 <a href="/admin/user/{{ u.id }}" class="bg-violet-500/20 hover:bg-violet-500/30 text-violet-300 px-2 py-1 rounded text-xs">📋</a>
                                 {% if u.is_online %}
-                                <button onclick="kickUser({{ u.id }},'{{ u.username }}')" class="bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 px-2 py-1 rounded text-xs">👢</button>
+                                <button data-action="kick" data-id="{{ u.id }}" data-name="{{ u.username }}" class="bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 px-2 py-1 rounded text-xs">👢</button>
                                 {% endif %}
                                 {% if admin_level in ['owner', 'super_admin'] %}
                                 {% if u.is_banned %}
-                                <button onclick="unbanUser({{ u.id }},'{{ u.username }}')" class="bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 px-2 py-1 rounded text-xs">✅</button>
+                                <button data-action="unban" data-id="{{ u.id }}" data-name="{{ u.username }}" class="bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 px-2 py-1 rounded text-xs">✅</button>
                                 {% else %}
-                                <button onclick="banUser({{ u.id }},'{{ u.username }}')" class="bg-red-500/20 hover:bg-red-500/30 text-red-300 px-2 py-1 rounded text-xs">🚫</button>
+                                <button data-action="ban" data-id="{{ u.id }}" data-name="{{ u.username }}" class="bg-red-500/20 hover:bg-red-500/30 text-red-300 px-2 py-1 rounded text-xs">🚫</button>
                                 {% endif %}
                                 {% endif %}
                                 {% if admin_level == 'owner' %}
-                                <button onclick="deleteUser({{ u.id }},'{{ u.username }}')" class="bg-red-500/20 hover:bg-red-500/30 text-red-300 px-2 py-1 rounded text-xs">🗑️</button>
+                                <button data-action="delete" data-id="{{ u.id }}" data-name="{{ u.username }}" class="bg-red-500/20 hover:bg-red-500/30 text-red-300 px-2 py-1 rounded text-xs">🗑️</button>
                                 {% endif %}
                             </div>
                         </td>
@@ -203,6 +203,20 @@
 
 {% block scripts %}
 <script>
+// Ник живёт в data-атрибутах, а не в inline onclick: кавычки и скобки в имени
+// ломали разметку и давали XSS прямо в админ-панели.
+const ADMIN_ACTIONS = { kick: kickUser, ban: banUser, unban: unbanUser, delete: deleteUser };
+
+function bindAdminActions() {
+    document.querySelectorAll('button[data-action]').forEach(btn => {
+        const fn = ADMIN_ACTIONS[btn.dataset.action];
+        if (!fn) return;
+        btn.addEventListener('click', () => fn(Number(btn.dataset.id), btn.dataset.name));
+    });
+}
+
+bindAdminActions();
+
 async function apiPost(url, data) {
     const r = await fetch(url, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
     return await r.json();

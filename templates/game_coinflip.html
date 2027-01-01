@@ -45,6 +45,7 @@ async function flip(choice){
     let fc=0, fa=setInterval(()=>{fc++;coin.textContent=fc%2?'💿':'🪙';},100);
     const r=await fetch('/api/game/coinflip',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bet,choice})});
     const d=await r.json();
+    if(d.success===false){clearInterval(fa);showToast(d.message||'Ошибка','error');return;}
     await new Promise(r=>setTimeout(r,1200));
     clearInterval(fa);
     if(d.success){

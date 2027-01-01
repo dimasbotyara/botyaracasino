@@ -599,7 +599,7 @@
             if (lastChatId === 0) container.innerHTML = '';
 
             var newMsgs = 0;
-            const currentUser = '{{ session.get("username", "") }}';
+            const currentUser = {{ session.get("username", "") | tojson }};
 
             messages.forEach(function(m) {
                 if (m.id <= lastChatId) return;

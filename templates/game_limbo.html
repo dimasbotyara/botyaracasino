@@ -108,6 +108,7 @@ async function playLimbo() {
         body: JSON.stringify({bet, target})
     });
     const d = await r.json();
+    if(d.success===false){clearInterval(anim);showToast(d.message||'Ошибка','error');return;}
 
     await new Promise(r => setTimeout(r, 800));
     clearInterval(anim);

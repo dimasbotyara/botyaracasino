@@ -59,6 +59,7 @@ async function placeBet(type){
     let anim=setInterval(()=>{display.textContent=Math.floor(Math.random()*37);},50);
     const r=await fetch('/api/game/roulette',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bet,bet_type:type,number:num})});
     const d=await r.json();
+    if(d.success===false){clearInterval(anim);showToast(d.message||'Ошибка','error');return;}
     await new Promise(r=>setTimeout(r,1500));
     clearInterval(anim);
     if(d.success){

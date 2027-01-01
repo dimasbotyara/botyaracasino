@@ -75,6 +75,7 @@ async function startRace(){
 
     const r=await fetch('/api/game/races',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bet,horse})});
     const d=await r.json();
+    if(d.success===false){showToast(d.message||'Ошибка','error');return;}
 
     if(d.success){
         let step=0;

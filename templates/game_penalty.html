@@ -78,6 +78,7 @@ async function kick(pos) {
         body: JSON.stringify({bet, kick: pos})
     });
     const d = await r.json();
+    if(d.success===false){showToast(d.message||'Ошибка','error');return;}
 
     await new Promise(r => setTimeout(r, 500));
 

@@ -58,6 +58,7 @@ async function roll(guess, target=7){
     },80);
     const r=await fetch('/api/game/dice',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bet,guess,target})});
     const d=await r.json();
+    if(d.success===false){clearInterval(anim);showToast(d.message||'Ошибка','error');return;}
     await new Promise(r=>setTimeout(r,1000));
     clearInterval(anim);
     if(d.success){

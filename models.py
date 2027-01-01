@@ -1,7 +1,7 @@
 import sqlite3
 import os
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from werkzeug.security import generate_password_hash, check_password_hash
 
 DB_PATH = os.path.join(os.path.dirname(__file__), 'casino.db')
@@ -26,7 +26,7 @@ ACHIEVEMENTS = {
     'big_win_100k': {'name': 'МЕГАДЖЕКПОТ', 'icon': '💎👑', 'desc': 'Выиграй 100 000₽ за раз'},
     'broke': {'name': 'Банкрот', 'icon': '😢', 'desc': 'Останься с 0₽'},
     'millionaire': {'name': 'Миллионер', 'icon': '🏦', 'desc': 'Накопи 1 000 000₽'},
-    'all_games': {'name': 'Мастер на все руки', 'icon': '🎯', 'desc': 'Сыграй во все 10 игр'},
+    'all_games': {'name': 'Мастер на все руки', 'icon': '🎯', 'desc': 'Сыграй во все 14 игр'},
     'profit_king': {'name': 'Король профита', 'icon': '📈', 'desc': 'Профит +100 000₽'},
     'depositor': {'name': 'Инвестор', 'icon': '🏧', 'desc': 'Пополни счёт 10 раз'},
 }
@@ -255,6 +255,51 @@ def get_effects(user_id):
     return [dict(r) for r in rows]
 
 
+FREEZE_SECONDS_PER_CHARGE = 60  # 1 charge = 1 минута заморозки
+
+
+def is_frozen(user_id):
+    """Эффект «Заморозка» блокирует ставки на charges минут.
+
+    Раньше эффект только выдавался из админки и нигде не проверялся, то есть
+    заморозка не работала вовсе. Возвращает (frozen, minutes_left);
+    просроченные заморозки снимаются автоматически.
+    """
+    conn = get_db()
+    try:
+        rows = conn.execute('''
+            SELECT charges, created_at FROM user_effects
+            WHERE user_id=? AND effect_type='freeze' AND charges > 0
+        ''', (user_id,)).fetchall()
+        if not rows:
+            return False, 0
+
+        now = datetime.utcnow()  # created_at пишется в UTC (CURRENT_TIMESTAMP)
+        left_seconds = 0
+        for row in rows:
+            try:
+                created = datetime.strptime(str(row['created_at']), '%Y-%m-%d %H:%M:%S')
+            except (TypeError, ValueError):
+                created = now
+            try:
+                minutes = max(1, int(row['charges'] or 1))
+            except (TypeError, ValueError):
+                minutes = 1
+            expires = created + timedelta(seconds=minutes * FREEZE_SECONDS_PER_CHARGE)
+            left_seconds = max(left_seconds, int((expires - now).total_seconds()))
+
+        if left_seconds <= 0:
+            conn.execute(
+                "DELETE FROM user_effects WHERE user_id=? AND effect_type='freeze'",
+                (user_id,)
+            )
+            conn.commit()
+            return False, 0
+        return True, (left_seconds + 59) // 60
+    finally:
+        conn.close()
+
+
 def consume_effect(user_id, effect_type):
     """Уменьшить charges на 1. Удалить если стало 0. Возвращает True если эффект был."""
     conn = get_db()
@@ -479,12 +524,19 @@ def reset_user_stats(user_id):
 # ─── Balance ───
 
 def deposit(user_id, amount):
-    limit = get_setting('deposit_limit') or 150000
+    try:
+        limit = float(get_setting('deposit_limit') or 150000)
+    except (TypeError, ValueError):
+        # Настройку мог испортить текст — f"{limit:,.0f}" падал с 500
+        limit = 150000.0
     if amount <= 0 or amount > limit:
         return False, f"Сумма от 1 до {limit:,.0f}₽"
     conn = get_db()
     row = conn.execute('SELECT * FROM users WHERE id=?', (user_id,)).fetchone()
-    user = dict(row)  # ← фикс
+    if row is None:
+        conn.close()
+        return False, "Пользователь не найден"
+    user = dict(row)
     new_balance = user['balance'] + amount
     peak = max(user.get('peak_balance', 0) or 0, new_balance)
     dep_count = (user.get('deposit_count', 0) or 0) + 1
@@ -814,10 +866,11 @@ def send_chat_message(user_id, username, message, msg_type='chat'):
         'INSERT INTO chat_messages (user_id, username, message, msg_type) VALUES (?,?,?,?)',
         (user_id, username, message[:500], msg_type)  # лимит 500 символов
     )
-    # Держим только последние 200 сообщений
+    # Держим только последние 200 сообщений. Считаем по id: у CURRENT_TIMESTAMP
+    # точность до секунды, и пачка сообщений за одну секунду удалялась не та.
     conn.execute('''
         DELETE FROM chat_messages WHERE id NOT IN (
-            SELECT id FROM chat_messages ORDER BY created_at DESC LIMIT 200
+            SELECT id FROM chat_messages ORDER BY id DESC LIMIT 200
         )
     ''')
     conn.commit()
@@ -826,10 +879,13 @@ def send_chat_message(user_id, username, message, msg_type='chat'):
 
 def get_chat_messages(limit=50, after_id=0):
     conn = get_db()
+    # Сортировка по id, а не по created_at: у CURRENT_TIMESTAMP точность до
+    # секунды, сообщения за одну секунду шли вперемешку и клиент (polling по
+    # id) показывал их повторно либо терял.
     rows = conn.execute('''
         SELECT * FROM chat_messages
         WHERE id > ?
-        ORDER BY created_at DESC LIMIT ?
+        ORDER BY id DESC LIMIT ?
     ''', (after_id, limit)).fetchall()
     conn.close()
     return [dict(r) for r in reversed(rows)]

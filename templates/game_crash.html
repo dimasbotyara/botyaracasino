@@ -91,6 +91,8 @@ let crashPoint = 0;
 let currentMultiplier = 1.00;
 let cashedOut = false;
 let history = [];
+let roundStartedAt = 0;      // локальные часы только для оси X графика
+let lastStateFetch = 0;
 
 const canvas = document.getElementById('crash-graph');
 const ctx = canvas.getContext('2d');
@@ -204,7 +206,6 @@ async function placeBet() {
 }
 
 async function startRound() {
-    // Get crash point from server
     const r = await fetch('/api/game/crash/start', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
@@ -218,63 +219,72 @@ async function startRound() {
         return;
     }
 
-    crashPoint = data.crash_point;
+    // Сервер больше не выдаёт crash_point до конца раунда: заранее зная точку
+    // краша, клиент мог выходит на 1.00x при плохом раунде и забирать максимум
+    // при хорошем — то есть печатать себе деньги. Теперь множитель приходит из
+    // /api/game/crash/state, а точка краша раскрывается только после краша.
+    crashPoint = 0;
     gameActive = true;
     currentMultiplier = 1.00;
     graphData = [{time: 0, mult: 1.00}];
+    roundStartedAt = Date.now();
+    lastStateFetch = 0;
 
     document.getElementById('fly-phase').classList.remove('hidden');
     document.getElementById('crash-status').textContent = '🚀 ЛЕТИМ!';
 
-    // Animate graph
-    const startTime = Date.now();
-    const duration = Math.min(crashPoint * 1500, 10000); // Max 10 seconds
+    animate();
+}
 
-    function animate() {
-        if (!gameActive) return;
-
-        const elapsed = Date.now() - startTime;
-        const progress = Math.min(elapsed / duration, 1);
-
-        // Calculate current multiplier (exponential curve)
-        currentMultiplier = 1 + (crashPoint - 1) * Math.pow(progress, 0.8);
-        currentMultiplier = Math.min(currentMultiplier, crashPoint);
-
-        // Update display
-        const multEl = document.getElementById('crash-multiplier');
-        multEl.textContent = currentMultiplier.toFixed(2) + 'x';
-
-        // Color change based on multiplier
-        if (currentMultiplier >= 5) {
-            multEl.style.color = '#f59e0b';
-            multEl.style.textShadow = '0 0 30px rgba(245,158,11,0.8)';
-        } else if (currentMultiplier >= 2) {
-            multEl.style.color = '#10b981';
-            multEl.style.textShadow = '0 0 20px rgba(16,185,129,0.8)';
-        } else {
-            multEl.style.color = '#8b5cf6';
-            multEl.style.textShadow = '0 0 20px rgba(139,92,246,0.8)';
-        }
-
-        document.getElementById('potential-win').textContent =
-            Math.floor(currentBet * currentMultiplier) + '₽';
-
-        // Add to graph data
-        graphData.push({time: elapsed, mult: currentMultiplier});
-        if (graphData.length > 100) graphData.shift();
-
-        drawGraph();
-
-        // Check if crashed
-        if (currentMultiplier >= crashPoint) {
+// Спрашиваем сервер, где сейчас множитель. Он единственный знает точку краша.
+async function syncState() {
+    if (!gameActive) return;
+    try {
+        const r = await fetch('/api/game/crash/state');
+        const d = await r.json();
+        if (!d || !d.success) return;   // раунда уже нет — исход придёт из /cashout
+        const mult = Number(d.multiplier);
+        if (isFinite(mult) && mult >= 1) currentMultiplier = mult;
+        if (d.crashed) {
+            const cp = Number(d.crash_point);
+            crashPoint = (isFinite(cp) && cp >= 1) ? cp : currentMultiplier;
             crash();
-            return;
         }
+    } catch (e) {}
+}
 
-        animationFrame = requestAnimationFrame(animate);
+function animate() {
+    if (!gameActive) return;
+
+    const now = Date.now();
+    if (!lastStateFetch || now - lastStateFetch > 80) {
+        lastStateFetch = now;
+        syncState();
     }
 
-    animate();
+    const multEl = document.getElementById('crash-multiplier');
+    multEl.textContent = currentMultiplier.toFixed(2) + 'x';
+
+    // Color change based on multiplier
+    if (currentMultiplier >= 5) {
+        multEl.style.color = '#f59e0b';
+        multEl.style.textShadow = '0 0 30px rgba(245,158,11,0.8)';
+    } else if (currentMultiplier >= 2) {
+        multEl.style.color = '#10b981';
+        multEl.style.textShadow = '0 0 20px rgba(16,185,129,0.8)';
+    } else {
+        multEl.style.color = '#8b5cf6';
+        multEl.style.textShadow = '0 0 20px rgba(139,92,246,0.8)';
+    }
+
+    document.getElementById('potential-win').textContent =
+        Math.floor(currentBet * currentMultiplier) + '₽';
+
+    graphData.push({time: now - roundStartedAt, mult: currentMultiplier});
+    if (graphData.length > 200) graphData.shift();
+
+    drawGraph();
+    animationFrame = requestAnimationFrame(animate);
 }
 
 async function cashout() {
@@ -341,8 +351,12 @@ async function crash() {
     cashedOut = false;
     cancelAnimationFrame(animationFrame);
 
+    // crashPoint приходит из /api/game/crash/state либо из ответа кэшаута
+    const finalMult = (crashPoint && crashPoint >= 1) ? crashPoint : currentMultiplier;
+    crashPoint = finalMult;
+
     const multEl = document.getElementById('crash-multiplier');
-    multEl.textContent = crashPoint.toFixed(2) + 'x';
+    multEl.textContent = finalMult.toFixed(2) + 'x';
     multEl.style.color = '#dc2626';
     multEl.style.textShadow = '0 0 40px rgba(220,38,38,1)';
     multEl.classList.add('animate-pulse');
@@ -351,12 +365,12 @@ async function crash() {
         '<span class="text-red-400 text-xl font-bold">💥 КРАШ!</span>';
 
     document.getElementById('result-area').innerHTML =
-        `<p class="text-xl font-bold text-red-400">💥 Разбился на x${crashPoint.toFixed(2)}! -${currentBet}₽</p>`;
+        `<p class="text-xl font-bold text-red-400">💥 Разбился на x${finalMult.toFixed(2)}! -${currentBet}₽</p>`;
 
     document.getElementById('fly-phase').classList.add('hidden');
     document.getElementById('result-phase').classList.remove('hidden');
 
-    addHistory(crashPoint, false);
+    addHistory(finalMult, false);
 
     // Settle the loss on the server. Previously this only changed the
     // local balance, so crashed bets were never deducted in the database.

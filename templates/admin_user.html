@@ -165,7 +165,7 @@
 {% block scripts %}
 <script>
 const uid = {{ target.id }};
-const uname = '{{ target.username }}';
+const uname = {{ target.username | tojson }};
 
 async function apiPost(url, data) {
     const r = await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});

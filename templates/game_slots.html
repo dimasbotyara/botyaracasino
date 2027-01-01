@@ -74,6 +74,7 @@ async function spin(){
 
     const resp=await fetch('/api/game/slots',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bet})});
     const d=await resp.json();
+    if(d.success===false){clearInterval(anim);showToast(d.message||'Ошибка','error');return;}
     await new Promise(r=>setTimeout(r,1200));
     clearInterval(anim);
 

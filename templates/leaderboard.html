@@ -79,11 +79,15 @@ setInterval(async()=>{
         const data=await r.json();
         const tb=document.getElementById('lb-body');
         if(!tb||!data.length) return;
-        const me='{{ user.username }}';
+        const me={{ user.username|tojson }};
         const m=['🥇','🥈','🥉'];
         tb.innerHTML=data.map((l,i)=>{
             const isMe=l.username===me;
-            const username = l.username.length > 10 ? l.username.substring(0,10) + '...' : l.username;
+            // Ник приходит из API и вставляется в innerHTML: без экранирования
+            // имя вида <img src=x onerror=...> выполнялось у всех гостей страницы.
+            const raw=String(l.username||'');
+            const short=raw.length > 10 ? raw.substring(0,10) + '...' : raw;
+            const username=escapeHtml(short);
             return `<tr class="border-b border-gray-800/50 hover:bg-violet-500/5 ${isMe?'bg-violet-500/10':''}">
                 <td class="py-2 sm:py-3 px-1 sm:px-2 sticky left-0 bg-[#0f0f19] z-10">${m[i]||(i+1)}</td>
                 <td class="py-2 sm:py-3 px-1 sm:px-2 font-bold ${isMe?'text-violet-400':''} sticky left-8 sm:left-10 bg-[#0f0f19] z-10">${username}${isMe?' <span class="text-xs text-gray-500 hidden sm:inline">(вы)</span>':''}</td>
